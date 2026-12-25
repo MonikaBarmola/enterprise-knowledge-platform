@@ -71,17 +71,17 @@ Supported document formats:
 enterprise-knowledge-platform/
 │
 ├── backend/
-│   └── api.py              # FastAPI backend: login, sessions, access control, /ask
+│   └── api.py              
 │
 ├── frontend/
-│   └── app.py              # Streamlit user interface (calls the API)
+│   └── app.py              
 │
-├── auth.py                 # Authentication and role-permission mapping
-├── rag.py                  # Document ingestion, retrieval, generation and audit logging
-├── evaluation.py           # Offline evaluation pipeline and metrics
-├── requirements.txt        # Python dependencies
-├── start.sh                # Starts the API and the Streamlit app (used on Render)
-├── test_questions.csv      # 77 evaluation questions and expected results
+├── auth.py                 
+├── rag.py                 
+├── evaluation.py          
+├── requirements.txt        
+├── start.sh                
+├── test_questions.csv      
 │
 ├── company_docs/
 │   ├── Engineering/
