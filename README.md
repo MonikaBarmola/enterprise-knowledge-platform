@@ -1,18 +1,28 @@
 # Enterprise Knowledge Platform — Secure RAG with RBAC
 
 ## Brief One-Line Summary
-A secure enterprise RAG platform that answers employee questions from company documents while enforcing role-based access control (RBAC) at the retrieval level.
+A secure enterprise RAG platform that answers employee questions from company documents while enforcing role-based access control (RBAC) at the retrieval level. It runs as a FastAPI backend with a Streamlit front end.
 
 ## Overview
 This project builds an enterprise question-answering system using Retrieval-Augmented Generation (RAG). Instead of relying only on the LLM's knowledge, the system retrieves relevant information from internal company documents and uses that context to generate grounded answers.
 
 A key feature of the platform is retrieval-level Role-Based Access Control (RBAC). Each user is assigned a role, and the system maps that role to the departments they are allowed to access. Documents are tagged with department metadata during ingestion, and unauthorized documents are filtered out during retrieval — before any context is sent to the LLM.
 
-The application is built as an interactive Streamlit web application with authentication, source citations, and audit logging.
+The application is split into a FastAPI backend, which handles login, sessions, access control and retrieval, and an interactive Streamlit front end. It includes authentication, source citations, and audit logging.
 
 ## Demo
 
 **Live Demo:** [Try it here →](https://enterprise-knowledge-platform-o5bl.onrender.com)
+
+The demo runs on Render's free tier, so the first load can take about a minute while the service wakes up.
+
+**Demo Accounts**
+
+| Username | Password | Role | Allowed Departments |
+|---|---|---|---|
+| engineer | engineer123 | Engineer | Engineering, General |
+| hr | hr123 | HR | HR, General |
+| manager | manager123 | Manager | Engineering, HR, General |
 
 **Login Screen**
 ![Login Screen](screenshots/login.png)
@@ -37,6 +47,8 @@ The system uses a set of sample enterprise documents organized by department:
 - **HR** — Compensation Policy, Leave Policy
 - **General** — Company Handbook
 
+The documents are synthetic samples written for this project, about two pages each (29 chunks at the current chunk size).
+
 Supported document formats:
 - PDF
 - DOCX
@@ -44,24 +56,32 @@ Supported document formats:
 
 ## Tools and Technologies
 - **Language:** Python
-- **Frameworks:** LangChain, Streamlit
+- **Frameworks:** LangChain, FastAPI, Streamlit
+- **API Server:** Uvicorn
 - **Vector Store:** ChromaDB
 - **Embeddings:** OpenAI text-embedding-3-small
 - **LLM:** OpenAI gpt-4o-mini
-- **Authentication:** SQLite, bcrypt
+- **Authentication:** SQLite, bcrypt, server-side sessions
 - **Evaluation:** Recall@K, Access-Control Accuracy, LLM-based Faithfulness
+- **Deployment:** Render
 - **Development:** VS Code
 
 ## Project Structure
 ```
 enterprise-knowledge-platform/
 │
-├── app.py                  # Streamlit application and user interface
+├── backend/
+│   └── api.py              # FastAPI backend: login, sessions, access control, /ask
+│
+├── frontend/
+│   └── app.py              # Streamlit user interface (calls the API)
+│
 ├── auth.py                 # Authentication and role-permission mapping
 ├── rag.py                  # Document ingestion, retrieval, generation and audit logging
 ├── evaluation.py           # Offline evaluation pipeline and metrics
 ├── requirements.txt        # Python dependencies
-├── test_questions.csv      # Evaluation questions and expected results
+├── start.sh                # Starts the API and the Streamlit app (used on Render)
+├── test_questions.csv      # 77 evaluation questions and expected results
 │
 ├── company_docs/
 │   ├── Engineering/
@@ -120,8 +140,10 @@ Each role is mapped to a set of allowed departments:
 
 This permission mapping is applied during retrieval, not after — the department filter is passed directly into the vector search itself, so restricted content is excluded from the results before it ever reaches the LLM.
 
+After login, the API issues a random session ID and keeps the user's role on the server. The browser sends only that session ID, and the allowed departments are looked up from the role on every request, so a client cannot choose its own access.
+
 ### 4. Secure Retrieval
-When a user asks a question, the system first identifies the user's role and allowed departments.
+When a user asks a question, the FastAPI `/ask` endpoint first identifies the user's role from the session and looks up the allowed departments on the server.
 
 The user's question is then used to perform semantic search in ChromaDB with the department permission filter applied.
 
@@ -186,7 +208,7 @@ The audit log stores information such as:
 This provides traceability for user activity and document retrieval.
 
 ### 8. Evaluation
-The project includes an offline evaluation pipeline using `test_questions.csv`.
+The project includes an offline evaluation pipeline using `test_questions.csv`, which contains 77 questions (44 findable, 23 blocked and 10 no_answer).
 
 The test cases cover three scenarios:
 - **findable** — the expected document should be retrieved
@@ -218,6 +240,8 @@ User Login
      ↓
 Authentication
      ↓
+Session ID
+     ↓
 User Role
      ↓
 Permission Mapping
@@ -239,6 +263,24 @@ Answer + Sources
 Audit Logging
 ```
 
+### Backend API
+```
+Streamlit front end (frontend/app.py)
+        ↓  HTTP request + session ID
+FastAPI backend (backend/api.py)
+        ↓
+retrieve() with department filter → answer_question() → log_query()
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /login` | Checks the password and returns a session ID, role and allowed departments |
+| `POST /ask` | Takes a question and returns the answer and sources, using the role from the server session |
+| `POST /logout` | Ends the session immediately |
+| `GET /health` | Simple status check |
+
+When the API is running locally, interactive API documentation is available at `/docs`.
+
 ## Key Insights
 - RBAC is enforced at the retrieval level rather than only at the application or response level.
 - Unauthorized document chunks are filtered before reaching the LLM.
@@ -247,12 +289,14 @@ Audit Logging
 - Source documents are displayed with generated answers.
 - If no authorized information is retrieved, the system does not make an unnecessary LLM call.
 - Authentication and audit logging provide additional security and traceability.
+- Access rules run on the server: the browser sends only a session ID, and the allowed departments are looked up from the user's role on every request.
+- The interface and the backend are separate, so the same API could serve a different front end.
 
 ## App / Output
 The application is built using Streamlit and provides an interactive interface for employees.
 
 **Login**
-Users log in using their username and password.
+Users log in using their username and password. Logging out ends the server-side session immediately.
 
 **Role Information**
 After login, the application displays the user's role and allowed departments.
@@ -372,19 +416,27 @@ company_docs/
 └── General/
 ```
 
-**7. Build the Vector Store**
+**7. Build the Vector Store and Create the Demo Users**
 
 Run:
 ```
 python rag.py
+python -c "from auth import setup_database; setup_database(create_demo_users=True)"
 ```
-This loads the documents, splits them into chunks, generates embeddings, and stores them in ChromaDB.
+The first command loads the documents, splits them into chunks, generates embeddings, and stores them in ChromaDB. The second creates the demo accounts listed above.
 
-**8. Run the Streamlit Application**
+**8. Run the Application**
+
+Start the FastAPI backend (Terminal 1):
 ```
-streamlit run app.py
+uvicorn backend.api:app --port 8000
 ```
-The application will open in the browser.
+
+Start the Streamlit front end (Terminal 2):
+```
+streamlit run frontend/app.py
+```
+The application will open in the browser. If the API runs on a different address, set the `API_URL` environment variable.
 
 **9. Run Evaluation**
 
@@ -392,7 +444,11 @@ To evaluate the system:
 ```
 python evaluation.py
 ```
-The evaluation uses `test_questions.csv` and calculates Recall@K, Access-Control Accuracy, and Faithfulness.
+The evaluation uses `test_questions.csv` (77 questions) and calculates Recall@K, Access-Control Accuracy, and Faithfulness.
+
+**Deployment (Render)**
+
+The live demo runs on Render using `bash start.sh`. The script builds the vector store, creates the demo users, starts the API on a private port, and starts Streamlit on the public port. On Render's free tier the disk is not persistent, so the index and users are rebuilt on every start. Sessions are kept in memory, so everyone is signed out after a restart.
 
 ## Results & Conclusion
 The project demonstrates an end-to-end enterprise RAG system with secure document retrieval.
@@ -426,11 +482,23 @@ The main security feature is retrieval-level RBAC. Unauthorized documents are fi
 
 The system is evaluated using Recall@K, Access-Control Accuracy, and LLM-based Faithfulness.
 
+**Evaluation results (77 questions, K = 5)**
+
+| Metric | Score |
+|---|---|
+| Recall@5 | 1.00 |
+| Access-Control Accuracy | 1.00 |
+| Faithfulness | 1.00 |
+
+These scores come from a small set of synthetic documents, so they show that the pipeline and the access rules work as designed, not how the system would perform at enterprise scale. Faithfulness is judged by an LLM that is the same model used to generate the answers.
+
 ## Future Work
 - Add document-level and user-level permissions.
 - Support more enterprise document formats.
 - Add document upload and automatic indexing.
 - Implement hybrid keyword and vector search.
-- Expand the evaluation dataset.
+- Evaluate on larger, real-world document collections.
 - Add monitoring and analytics dashboards.
 - Add document versioning and more granular permission management.
+- Store sessions in a database so they survive restarts.
+- Use a persistent disk for the vector store and user database on deployment.
