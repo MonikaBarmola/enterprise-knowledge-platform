@@ -9,3 +9,6 @@ pypdf
 docx2txt
 bcrypt
 python-dotenv
+fastapi
+uvicorn
+requests
